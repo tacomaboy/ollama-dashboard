@@ -35,6 +35,10 @@ Local webapp that monitors:
 - **Ollama request throughput** -- tokens/sec, prompt/eval token counts, and
   duration per generate/chat request, captured by transparently proxying
   Ollama traffic through this server.
+  The local coding model (`qwen3-coder-next`) runs on its own llama-server
+  (port 11436) rather than in Ollama, so requests to `/coder/*` are forwarded
+  there by `services/coderProxy.js` and logged into the same series from
+  llama-server's `timings` (`CODER_SERVER_URL` to override).
 - **Claude Code session usage** -- input/output/cache token counts parsed
   from local Claude Code transcripts (`~/.claude/projects/**/*.jsonl`),
   across all projects. The Claude desktop app's Code sessions write to that

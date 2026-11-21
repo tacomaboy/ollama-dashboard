@@ -8,6 +8,7 @@ import { apiRouter } from "./routes/api.js";
 import { initWsHub } from "./wsHub.js";
 import { startOllamaPoller } from "./services/ollamaPoller.js";
 import { ollamaProxyMiddleware } from "./services/ollamaProxy.js";
+import { coderProxyMiddleware } from "./services/coderProxy.js";
 import { startClaudeCodeWatcher } from "./services/claudeCodeWatcher.js";
 import { startCodexWatcher } from "./services/codexWatcher.js";
 import { startClaudePlanWatcher } from "./services/claudePlanWatcher.js";
@@ -28,6 +29,12 @@ const app = express();
 
 // Must run before express.json(): the proxy needs the raw request stream,
 // not a parsed/consumed body.
+// The local coding model's own llama-server (see services/coderProxy.js).
+app.use((req, res, next) => {
+  if (req.path !== "/coder" && !req.path.startsWith("/coder/")) return next();
+  coderProxyMiddleware(req, res, req.url.slice("/coder".length) || "/");
+});
+
 app.use((req, res, next) => {
   const isOllamaRoute = OLLAMA_PREFIXES.some((p) => req.path === p || req.path.startsWith(`${p}/`));
   if (!isOllamaRoute) return next();
