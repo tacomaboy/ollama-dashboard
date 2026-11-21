@@ -137,6 +137,7 @@ export function BurndownPanel() {
   const claudeLimits = useLiveSeries("/dashboard-api/claude-rate-limits", "claude-rate-limits", 2000);
   const codexLimits = useLiveSeries("/dashboard-api/codex-rate-limits", "codex-rate-limits", 5000);
   const claudePlan = useLiveSeries("/dashboard-api/claude-plan", "claude-plan", 1000);
+  const claudeReadings = useLiveSeries("/dashboard-api/claude-plan-limits", "claude-plan-limits", 5000);
   const plan = useMemo(() => currentPlan(claudePlan), [claudePlan]);
   const [range, setRange] = useState("5 hour");
   const [now, setNow] = useState(Date.now());
@@ -149,6 +150,34 @@ export function BurndownPanel() {
   const { ms, minutes, claudeType } = RANGES[range];
 
   const claude = useMemo(() => {
+    // Exact readings first: Anthropic's own utilization for this window, from
+    // the response headers Smart Context captures. The lockout-based estimate
+    // below read 5% left at a moment Anthropic reported 26% left, so it is only
+    // a fallback for windows with no reading at all.
+    const key = claudeType === "seven_day" ? "7d" : "5h";
+    const live = claudeReadings
+      .map((r) => ({ ts: r.ts, w: r.windows?.[key] }))
+      .filter((r) => typeof r.w?.utilization === "number" && r.w.resets_at > now);
+    if (live.length) {
+      const end = Math.max(...live.map((r) => r.w.resets_at));
+      // Reset stamps drift by seconds between responses in the same window.
+      const inWindow = live.filter((r) => Math.abs(r.w.resets_at - end) < 120_000).sort((a, b) => a.ts - b.ts);
+      const window = { start: end - ms, end, source: "reported" };
+      const rows = inWindow.map((r) => ({
+        x: pctThroughWindow(r.ts, window),
+        remaining: Math.max(0, 100 - r.w.utilization * 100),
+      }));
+      const last = inWindow[inWindow.length - 1];
+      return {
+        window,
+        rows: mergeOnX(rows, paceSeries()),
+        band: null,
+        stats: null,
+        exact: true,
+        lastReadingAt: last.ts,
+      };
+    }
+
     const resets = claudeLimits.filter((l) => l.limitType === claudeType).map((l) => l.resetsAt).filter(Boolean);
     const window =
       claudeType === "seven_day" ? currentWeeklyWindow(resets, now) : currentWindow(claudeUsage, resets, ms, now);
@@ -178,7 +207,7 @@ export function BurndownPanel() {
         }
       : null;
     return { window, rows: mergeOnX(rows, paceSeries()), band, stats, total, turns, ceiling };
-  }, [claudeUsage, claudeLimits, claudeType, ms, now, plan]);
+  }, [claudeUsage, claudeLimits, claudeReadings, claudeType, ms, now, plan]);
 
   const planNote = plan
     ? ` on ${formatTier(plan.tier)} (since ${new Date(plan.since).toLocaleDateString()})`
@@ -244,7 +273,9 @@ export function BurndownPanel() {
           <BurndownChart
             title="Claude"
             subtitle={
-              claude.stats
+              claude.exact
+                ? `Exact, as reported by Anthropic in response headers captured by Smart Context; last reading ${new Date(claude.lastReadingAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. Refreshes only when Claude CLI traffic passes through the proxy. Resets in ${formatCountdown(claude.window.end - now)}.`
+                : claude.stats
                 ? `Estimated against ${claude.stats.samples} past lockout${claude.stats.samples === 1 ? "" : "s"}${planNote} -- Anthropic publishes no live quota, so the red band is where you have actually been cut off before. Resets in ${formatCountdown(claude.window.end - now)} (${claude.window.source}).`
                 : `No lockouts recorded${planNote} yet, so there is no ceiling to measure against. Resets in ${formatCountdown(claude.window.end - now)} (${claude.window.source}).`
             }
