@@ -119,5 +119,9 @@ export function startClaudeCodeWatcher() {
     readFrom(filePath, start, size);
   });
 
+  // Without this, chokidar's error event (e.g. EBUSY on a transcript another
+  // process has locked) is unhandled and takes the whole server down.
+  watcher.on("error", (err) => console.warn(`[claude-watcher] watch error: ${err.message}`));
+
   return () => watcher.close();
 }

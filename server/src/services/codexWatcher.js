@@ -24,6 +24,12 @@ const MAX_LINE_BYTES = 2 * 1024 * 1024;
 // not accumulate turn ids forever.
 const MAX_TURN_MODELS = 20000;
 
+// Codex appends to a rollout without moving its modified time -- a 1.6MB file
+// still carries its creation time -- and chokidar only reports a change when
+// mtime moves. So after the first `add`, change events never fire for a
+// growing session. Sweeping known files by size catches those appends.
+const SWEEP_INTERVAL_MS = Number(process.env.CODEX_SWEEP_INTERVAL_MS || 5000);
+
 function projectFromCwd(cwd) {
   if (!cwd) return null;
   const parts = cwd.split(/[\\/]/).filter(Boolean);
@@ -279,19 +285,56 @@ export function startCodexWatcher() {
   // Serialize ingests so the initial scan of ~1GB of history does not open
   // dozens of read streams at once.
   let queue = Promise.resolve();
+  const queued = new Set(); // files waiting in the queue, so a sweep and a change event don't queue the same file twice
   function enqueue(filePath) {
     if (!filePath.endsWith(".jsonl")) return;
-    queue = queue.then(() => ingest(filePath)).catch(() => {});
+    if (queued.has(filePath)) return;
+    queued.add(filePath);
+    // Delete when the ingest starts, so appends that land mid-read can queue another pass.
+    queue = queue.then(() => {
+      queued.delete(filePath);
+      return ingest(filePath);
+    }).catch(() => {});
   }
+
+  const liveFiles = new Set();
+  const sweptSize = new Map(); // file -> size seen at last sweep
 
   const watcher = chokidar.watch(SESSIONS_DIR, {
     ignoreInitial: false,
     awaitWriteFinish: { stabilityThreshold: 200, pollInterval: 100 },
   });
-  watcher.on("add", enqueue);
+  watcher.on("add", (p) => {
+    liveFiles.add(p);
+    enqueue(p);
+  });
   watcher.on("change", enqueue);
+  watcher.on("unlink", (p) => {
+    liveFiles.delete(p);
+    sweptSize.delete(p);
+  });
+  // Without an error listener, chokidar's error event crashes the whole server.
+  watcher.on("error", (err) => console.warn(`[codex-watcher] watch error: ${err.message}`));
+
+  // The sweptSize check means a file that stopped growing with a partial last
+  // line is not re-read every tick.
+  const sweepTimer = setInterval(() => {
+    for (const p of liveFiles) {
+      let size;
+      try {
+        size = fs.statSync(p).size;
+      } catch {
+        continue;
+      }
+      if (size === sweptSize.get(p)) continue;
+      sweptSize.set(p, size);
+      if (size !== (offsets.get(p) ?? 0)) enqueue(p);
+    }
+  }, SWEEP_INTERVAL_MS);
+  sweepTimer.unref?.();
 
   return () => {
+    clearInterval(sweepTimer);
     if (saveTimer) clearTimeout(saveTimer);
     persist();
     return watcher.close();

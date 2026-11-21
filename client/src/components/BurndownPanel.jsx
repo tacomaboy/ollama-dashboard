@@ -20,6 +20,8 @@ import {
   lockoutStats,
   codexSeriesForWindow,
   formatCountdown,
+  currentPlan,
+  formatTier,
 } from "../lib/burndown";
 
 const RANGES = {
@@ -134,6 +136,8 @@ export function BurndownPanel() {
   const claudeUsage = useLiveSeries("/dashboard-api/claude-code-usage", "claude-code-usage", 200000);
   const claudeLimits = useLiveSeries("/dashboard-api/claude-rate-limits", "claude-rate-limits", 2000);
   const codexLimits = useLiveSeries("/dashboard-api/codex-rate-limits", "codex-rate-limits", 5000);
+  const claudePlan = useLiveSeries("/dashboard-api/claude-plan", "claude-plan", 1000);
+  const plan = useMemo(() => currentPlan(claudePlan), [claudePlan]);
   const [range, setRange] = useState("5 hour");
   const [now, setNow] = useState(Date.now());
 
@@ -150,7 +154,12 @@ export function BurndownPanel() {
       claudeType === "seven_day" ? currentWeeklyWindow(resets, now) : currentWindow(claudeUsage, resets, ms, now);
     if (!window) return null;
 
-    const stats = lockoutStats(claudeUsage, claudeLimits.filter((l) => l.limitType === claudeType), ms);
+    // Only lockouts whose whole window ran on the current plan say anything
+    // about its ceiling.
+    const planLockouts = claudeLimits.filter(
+      (l) => l.limitType === claudeType && (!plan || l.resetsAt - ms >= plan.since),
+    );
+    const stats = lockoutStats(claudeUsage, planLockouts, ms);
     const { points, total, turns } = buildBurndown(claudeUsage, window, now);
     // Without a published ceiling the only denominator is where lockouts have
     // actually landed before, so the median is the reference and the observed
@@ -169,7 +178,11 @@ export function BurndownPanel() {
         }
       : null;
     return { window, rows: mergeOnX(rows, paceSeries()), band, stats, total, turns, ceiling };
-  }, [claudeUsage, claudeLimits, claudeType, ms, now]);
+  }, [claudeUsage, claudeLimits, claudeType, ms, now, plan]);
+
+  const planNote = plan
+    ? ` on ${formatTier(plan.tier)} (since ${new Date(plan.since).toLocaleDateString()})`
+    : "";
 
   // Codex publishes different window lengths at different times -- the 5-hour
   // bucket disappeared entirely once the per-model limits went away, leaving
@@ -232,8 +245,8 @@ export function BurndownPanel() {
             title="Claude"
             subtitle={
               claude.stats
-                ? `Estimated against ${claude.stats.samples} past lockout${claude.stats.samples === 1 ? "" : "s"} -- Anthropic publishes no live quota, so the red band is where you have actually been cut off before. Resets in ${formatCountdown(claude.window.end - now)} (${claude.window.source}).`
-                : `No lockouts recorded yet, so there is no ceiling to measure against. Resets in ${formatCountdown(claude.window.end - now)} (${claude.window.source}).`
+                ? `Estimated against ${claude.stats.samples} past lockout${claude.stats.samples === 1 ? "" : "s"}${planNote} -- Anthropic publishes no live quota, so the red band is where you have actually been cut off before. Resets in ${formatCountdown(claude.window.end - now)} (${claude.window.source}).`
+                : `No lockouts recorded${planNote} yet, so there is no ceiling to measure against. Resets in ${formatCountdown(claude.window.end - now)} (${claude.window.source}).`
             }
             rows={claude.rows}
             window={claude.window}

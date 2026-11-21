@@ -92,6 +92,28 @@ export function buildBurndown(records, window, now) {
   return { points, total, turns: inWindow.length };
 }
 
+// The tier in effect now and when it began. A plan change moves the ceiling,
+// so a lockout on the old plan says nothing about where the new one cuts off:
+// after the Max 5x upgrade the old lockouts (39-267M) kept the panel at 0% left
+// while requests were still going through at 263M. `since` is the start of the
+// unbroken run of records carrying the current tier.
+export function currentPlan(planRecords) {
+  if (!planRecords.length) return null;
+  const sorted = [...planRecords].sort((a, b) => a.ts - b.ts);
+  const tier = sorted[sorted.length - 1].tier;
+  let since = sorted[sorted.length - 1].ts;
+  for (let i = sorted.length - 1; i >= 0 && sorted[i].tier === tier; i--) since = sorted[i].ts;
+  return { tier, since };
+}
+
+export function formatTier(tier) {
+  if (!tier) return "unknown plan";
+  const max = /max_(\d+x)/i.exec(tier);
+  if (max) return `Max ${max[1]}`;
+  if (/pro/i.test(tier)) return "Pro";
+  return tier;
+}
+
 // Empirical ceiling: what the weighted cost actually reached in each window
 // that ended in a 429. There is no published limit to compare against, so
 // this is the only denominator available -- and it's a range, not a number.

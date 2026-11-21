@@ -49,7 +49,12 @@ Local webapp that monitors:
   rollout files are far bigger than Claude Code transcripts -- one session
   reached 847MB, individual lines up to 31MB -- so the watcher streams them
   with byte-exact offsets and persists those offsets, so a restart does not
-  re-read a gigabyte of history.
+  re-read a gigabyte of history. Codex also appends to a rollout without
+  moving its modified time, and chokidar only reports a change when mtime
+  moves, so after a file's first read its change events never fire; the
+  watcher additionally checks known files by size every
+  `CODEX_SWEEP_INTERVAL_MS` (default 5s). Without that sweep, sessions
+  started on 2026-11-21 were read once at creation and then ignored.
 - **Model & agent usage** -- stacked bar chart of turn counts per 30-minute
   window, broken out by Fable / Opus / Sonnet / Haiku / Codex / Ollama,
   scrolling forward with real time. All Codex models (gpt-5.6-terra,
@@ -102,6 +107,17 @@ Local webapp that monitors:
   chart shows the median as its zero point and shades the observed min-max as
   a danger band instead of pretending to a single threshold.
 
+  Plan changes move that ceiling, so lockouts from an earlier plan are not
+  evidence about the current one. The server records the account's rate-limit
+  tier (that one field only) from `~/.claude.json` into
+  `data/claude-plan.jsonl` whenever it changes, and the Claude chart only
+  counts lockouts whose whole 5-hour window falls after the current tier
+  began; the subtitle names the plan and its start date. The upgrade to Max 5x
+  happened before this was recorded, so it was seeded by hand: lockouts up to
+  2026-11-17 landed at 39-267M weighted cost (median about 180M), the two after
+  it at 440M and 665M, and with the old ones mixed in the panel showed 0% left
+  at 263M while requests were still going through.
+
   Consumption is measured as price-weighted cost, not turns or raw tokens
   (weights in `client/src/lib/burndown.js`): output ~5x input, cache write
   ~1.25x, cache read ~0.1x, Opus/Fable ~5x Sonnet, Haiku ~0.25x. Those are
@@ -132,6 +148,28 @@ Local webapp that monitors:
   secondary. So nothing assumes a window length; each meter is labelled from
   its own `window_minutes`. Values update only when Codex actually takes a
   turn, so while it sits idle they go stale rather than wrong.
+- **Claude plan limits** -- the same kind of gauge for Claude: percent of the
+  5-hour and weekly windows used, exactly as Anthropic reports it in the
+  `anthropic-ratelimit-unified-<window>-utilization` / `-reset` response
+  headers. Nothing on disk records those, so they come from the Smart Context
+  proxy (`http://127.0.0.1:4711`), which keeps them for every response it
+  relays; `services/claudePlanLimitsPoller.js` polls
+  `/_smartcontext/rate-limits` every minute into
+  `data/claude-plan-limits.jsonl`. Only traffic that passes through the proxy
+  refreshes them -- Claude CLI subagents, not desktop-app sessions -- so
+  between runs they go stale rather than wrong. The badge is the account's
+  rate-limit tier, which `services/claudePlanWatcher.js` reads from
+  `~/.claude.json` (that field only).
+- **Smart Context** -- what the proxy is doing: mode (prune / shadow) and
+  local model, requests split Claude / Codex, blocks trimmed and replayed,
+  estimated tokens not sent, cache-read share, and the latency the local model
+  adds, over 24 hours or 7 days. `services/smartContextPoller.js` copies an
+  explicit allowlist of numeric fields from `/_smartcontext/requests` --
+  never the prompt preview or notes the proxy keeps -- plus an `outcome`
+  derived from them. A projection row shows what trimming would save with the
+  current local model, joining the proxy's two offline results
+  (`tools/keepbench.py` for the model's cut rate, `tools/savings_estimate.py`
+  for what that cut rate saves on your real session history).
 
 The browser client never polls anything itself -- it fetches history once on
 load, then just listens on a websocket for whatever the server pushes. That
@@ -152,6 +190,8 @@ logs into an account, reads credentials, or calls a vendor usage API.
 | Claude desktop app -- Code sessions | yes | same directory as the CLI |
 | Codex desktop app | yes | `~/.codex/sessions/**/*.jsonl` |
 | Ollama | yes | proxied through this server |
+| Claude plan utilization | yes, via proxy | response headers captured by Smart Context (CLI traffic only) |
+| Smart Context activity | yes | its local request log (`/_smartcontext/requests`), numbers only |
 | Claude desktop app -- regular chat | **no** | server-side only |
 | ChatGPT chat (web or app) | **no** | server-side only |
 

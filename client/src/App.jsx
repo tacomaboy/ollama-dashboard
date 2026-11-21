@@ -7,6 +7,8 @@ import { OllamaRequestsPanel } from "./components/OllamaRequestsPanel";
 import { ClaudeCodeUsagePanel } from "./components/ClaudeCodeUsagePanel";
 import { CodexUsagePanel } from "./components/CodexUsagePanel";
 import { CodexRateLimitPanel } from "./components/CodexRateLimitPanel";
+import { ClaudePlanLimitsPanel } from "./components/ClaudePlanLimitsPanel";
+import { SmartContextPanel } from "./components/SmartContextPanel";
 import { GpuEnergyPanel } from "./components/GpuEnergyPanel";
 import { BurndownPanel } from "./components/BurndownPanel";
 import "./App.css";
@@ -36,6 +38,8 @@ function App() {
       <main className="grid">
         <BurndownPanel />
         <CodexRateLimitPanel />
+        <ClaudePlanLimitsPanel />
+        <SmartContextPanel />
         <UsageBurnRatePanel />
         <ModelUsagePanel />
         <GpuEnergyPanel />

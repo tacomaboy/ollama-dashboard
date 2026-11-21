@@ -10,6 +10,9 @@ import { startOllamaPoller } from "./services/ollamaPoller.js";
 import { ollamaProxyMiddleware } from "./services/ollamaProxy.js";
 import { startClaudeCodeWatcher } from "./services/claudeCodeWatcher.js";
 import { startCodexWatcher } from "./services/codexWatcher.js";
+import { startClaudePlanWatcher } from "./services/claudePlanWatcher.js";
+import { startClaudePlanLimitsPoller } from "./services/claudePlanLimitsPoller.js";
+import { startSmartContextPoller } from "./services/smartContextPoller.js";
 import { startGpuEnergyMonitor } from "./services/gpuEnergyMonitor.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -49,6 +52,9 @@ initWsHub(server);
 startOllamaPoller();
 startClaudeCodeWatcher();
 startCodexWatcher();
+startClaudePlanWatcher();
+startClaudePlanLimitsPoller();
+startSmartContextPoller();
 startGpuEnergyMonitor();
 
 server.listen(PORT, () => {
