@@ -4,6 +4,46 @@ import { registerRefresher } from "./refreshRegistry.js";
 import { sampleGpuIfActive } from "./gpuMonitor.js";
 
 const OLLAMA_HOST = process.env.OLLAMA_HOST || "http://localhost:11434";
+// The local coding model runs on its own llama-server outside Ollama (see
+// services/coderProxy.js), so /api/ps never lists it; it is polled separately
+// and added to the same snapshot so the live panel shows both local models.
+const CODER_SERVER_URL = process.env.CODER_SERVER_URL || "http://127.0.0.1:11436";
+// Which loaded Ollama model is Smart Context's trimmer, for labelling only.
+const SMARTCONTEXT_MODEL = process.env.SMARTCONTEXT_LOCAL_MODEL || "qwen3.8:27b";
+
+let coderModelBytes = null;
+
+async function pollCoderServer() {
+  const signal = AbortSignal.timeout(1500);
+  try {
+    const [props, slots] = await Promise.all([
+      fetch(`${CODER_SERVER_URL}/props`, { signal }).then((r) => r.json()),
+      fetch(`${CODER_SERVER_URL}/slots`, { signal }).then((r) => r.json()),
+    ]);
+    if (coderModelBytes === null && props.model_path) {
+      try {
+        coderModelBytes = (await import("node:fs")).statSync(props.model_path).size;
+      } catch {
+        coderModelBytes = 0;
+      }
+    }
+    const slot = Array.isArray(slots) ? slots[0] : null;
+    return {
+      name: props.model_alias || "coding model",
+      role: "coding",
+      source: "llama-server",
+      reachable: true,
+      busy: !!slot?.is_processing,
+      sizeTotal: coderModelBytes || 0,
+      sizeVram: 0,
+      gpuPercent: 0,
+      cpuByDesign: true,
+      contextLength: slot?.n_ctx ?? props.default_generation_settings?.n_ctx ?? null,
+    };
+  } catch {
+    return { name: "qwen3-coder-next (coding server)", role: "coding", source: "llama-server", reachable: false };
+  }
+}
 // Fast rate while someone actually has the dashboard open; falls back to a
 // slow idle rate the rest of the time so this doesn't hit Ollama forever in
 // the background now that the server autostarts with Windows.
@@ -20,6 +60,9 @@ function summarizeModels(models) {
     const gpuPercent = sizeTotal > 0 ? Math.round((sizeVram / sizeTotal) * 100) : 0;
     return {
       name: m.name,
+      role: m.name === SMARTCONTEXT_MODEL ? "smart-context" : "ollama",
+      source: "ollama",
+      reachable: true,
       model: m.model,
       sizeTotal,
       sizeVram,
@@ -35,19 +78,20 @@ export function startOllamaPoller() {
   let timer = null;
 
   async function pollOnce() {
+    const coder = await pollCoderServer();
     try {
       const res = await fetch(`${OLLAMA_HOST}/api/ps`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
-      const models = summarizeModels(data.models || []);
-      const snapshot = { ts: Date.now(), reachable: true, models };
+      const ollamaModels = summarizeModels(data.models || []);
+      const snapshot = { ts: Date.now(), reachable: true, models: ollamaModels, coder };
       append("ollama-perf", snapshot);
       broadcast("ollama-perf", snapshot);
       lastReachable = true;
-      await sampleGpuIfActive(models.length > 0);
+      await sampleGpuIfActive(ollamaModels.length > 0);
     } catch (err) {
       if (lastReachable !== false) {
-        const snapshot = { ts: Date.now(), reachable: false, error: String(err.message || err) };
+        const snapshot = { ts: Date.now(), reachable: false, error: String(err.message || err), coder };
         append("ollama-perf", snapshot);
         broadcast("ollama-perf", snapshot);
       }
