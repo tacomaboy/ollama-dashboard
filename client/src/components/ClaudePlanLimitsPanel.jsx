@@ -55,6 +55,25 @@ function meterColor(percent) {
 
 function Meter({ label, percent, resetsAt, now }) {
   if (percent == null) return null;
+  // A reading only describes the window it was taken in. Readings arrive only
+  // when Claude CLI traffic passes through Smart Context, so after a quiet
+  // stretch the newest one can belong to a window that has since reset: on
+  // 2026-11-29 this showed the previous week's 96% when the new week was ~28%.
+  if (resetsAt && resetsAt <= now) {
+    return (
+      <div className="meter">
+        <div className="meter-head">
+          <span className="meter-label">{label}</span>
+          <span className="meter-value muted">reset</span>
+        </div>
+        <div className="meter-track" />
+        <div className="meter-foot muted">
+          Reset {new Date(resetsAt).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}; no
+          reading since. Current use is unknown until Claude CLI traffic passes through Smart Context.
+        </div>
+      </div>
+    );
+  }
   const clamped = Math.min(100, Math.max(0, percent));
   return (
     <div className="meter">
@@ -115,7 +134,8 @@ export function ClaudePlanLimitsPanel() {
       <p className="muted">
         Plan utilization exactly as Anthropic reports it, captured by Smart Context from response headers.
         Readings refresh only when Claude CLI subagents run through Smart Context; the desktop app talks to
-        Anthropic directly, so between runs these go stale rather than wrong.
+        Anthropic directly, so between runs these go stale, and a window that has reset since the last
+        reading shows as reset rather than its old number.
       </p>
 
       {!latest && (
