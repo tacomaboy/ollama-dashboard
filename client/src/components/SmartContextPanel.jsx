@@ -217,8 +217,9 @@ export function SmartContextPanel() {
         </div>
       </div>
       <p className="muted">
-        Local proxy for Codex and Claude CLI subagents that trims oversized tool outputs with a local model.
-        Shadow mode only measures. The Claude desktop app talks to Anthropic directly and is not counted here.
+        Local proxy that trims oversized tool outputs with a local model before they reach Anthropic or OpenAI.
+        It covers Codex, Claude Code in a terminal, and Claude desktop Code-tab sessions (through its HTTPS
+        proxy since 2026-11-29). Shadow mode only measures.
       </p>
 
       {records.length === 0 ? (
